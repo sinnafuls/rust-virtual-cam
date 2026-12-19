@@ -70,31 +70,19 @@ fn run(cfg: &Config, stop: &AtomicBool, report: &dyn Fn(Status)) {
             os::MIN_BUILD
         )));
     }
-    let monitors = monitor::enumerate();
-    for m in &monitors {
-        log!("{}", monitor::describe(m));
-    }
-    let mon = match monitor::select(&monitors, cfg.monitor) {
-        Ok(m) => m.clone(),
-        Err(e) => return report(Status::Error(e)),
-    };
-    let fps = match cfg.fps {
-        FpsSel::Fixed(n) => n,
-        FpsSel::Monitor => mon.refresh_hz.min(240),
-    };
-    let info = StreamInfo { width: cfg.width, height: cfg.height, fps };
-    log!("using {}; output {}x{} @ {} fps", monitor::describe(&mon), info.width, info.height, fps);
-
-    if let Err(e) = std::fs::create_dir_all(paths::data_dir())
-        .and_then(|()| stream_info::write_atomic(&paths::stream_file(), info))
-    {
-        return report(Status::Error(format!("cannot write {}: {e}", paths::stream_file().display())));
-    }
-    let backend = match Backend::start(cfg, info) {
-        Ok(b) => b,
-        Err(e) => {
-            log!("{e}");
-            return report(Status::Error(e));
+    // Startup can fail transiently (autostart before the display or camera driver is ready).
+    let mut delay = Duration::from_secs(2);
+    let (mut mon, info, fps, backend) = loop {
+        match start(cfg) {
+            Ok(v) => break v,
+            Err(e) => {
+                log!("startup failed: {e}");
+                report(Status::Error(e));
+                if !sleep_unless_stopped(stop, delay) {
+                    return;
+                }
+                delay = (delay * 2).min(Duration::from_secs(30));
+            }
         }
     };
     log!("camera '{}' ready ({})", cfg.name, backend.kind());
@@ -105,13 +93,17 @@ fn run(cfg: &Config, stop: &AtomicBool, report: &dyn Fn(Status)) {
     let mut capture: Option<Capture> = None;
     let (mut next_open, mut retry_at) = (0u64, 0u64);
     let mut next_frame = Instant::now();
+    // The tray shows an error that only an Idle/Streaming report clears.
+    let mut errored = false;
 
     while !stop.load(Ordering::Acquire) {
         let now = now_ms();
         if now >= next_open && feeds.iter().flatten().any(|f| f.section.is_none()) {
             for f in feeds.iter_mut().flatten().filter(|f| f.section.is_none()) {
                 f.section = Backend::open_section(f.ns, info);
-                if f.section.is_some() {
+                if let Some(s) = &f.section {
+                    // Drop the frame left by a killed previous run.
+                    s.ring.invalidate();
                     log!("frame section opened ({:?})", f.ns);
                 }
             }
@@ -136,17 +128,27 @@ fn run(cfg: &Config, stop: &AtomicBool, report: &dyn Fn(Status)) {
                     log!("capture started");
                     capture = Some(c);
                     next_frame = Instant::now();
+                    errored = false;
                     report(Status::Streaming { w: info.width, h: info.height, fps });
                 }
                 Err(e) => {
                     log!("capture failed: {e}");
+                    errored = true;
                     report(Status::Error(format!("capture failed: {e}")));
                     retry_at = now + 2000;
+                    // The display may have been reconnected: its HMONITOR is then a new one.
+                    let monitors = monitor::enumerate();
+                    match monitor::select(&monitors, cfg.monitor) {
+                        Ok(m) => mon = m.clone(),
+                        Err(e) => log!("{e}"),
+                    }
                 }
             }
-        } else if !demand && capture.is_some() {
-            capture = None;
-            log!("capture stopped (no viewers)");
+        } else if !demand && (capture.is_some() || errored) {
+            if capture.take().is_some() {
+                log!("capture stopped (no viewers)");
+            }
+            errored = false;
             report(Status::Idle);
         }
 
@@ -155,6 +157,7 @@ fn run(cfg: &Config, stop: &AtomicBool, report: &dyn Fn(Status)) {
                 if let Err(e) = stream(c, &mut feeds, interval, &mut next_frame) {
                     log!("capture error: {e}");
                     capture = None;
+                    errored = true;
                     feeds.iter_mut().flatten().for_each(Feed::invalidate);
                     retry_at = now_ms() + 1000;
                     report(Status::Error(format!("capture error: {e}")));
@@ -168,6 +171,39 @@ fn run(cfg: &Config, stop: &AtomicBool, report: &dyn Fn(Status)) {
     drop(capture);
     feeds.iter_mut().flatten().for_each(Feed::invalidate);
     log!("worker stopped");
+}
+
+/// Resolves the monitor, publishes the stream parameters and starts the camera backend.
+fn start(cfg: &Config) -> Result<(monitor::MonitorInfo, StreamInfo, u32, Backend), String> {
+    let monitors = monitor::enumerate();
+    for m in &monitors {
+        log!("{}", monitor::describe(m));
+    }
+    let mon = monitor::select(&monitors, cfg.monitor)?.clone();
+    let fps = match cfg.fps {
+        FpsSel::Fixed(n) => n,
+        FpsSel::Monitor => mon.refresh_hz.min(240),
+    };
+    let info = StreamInfo { width: cfg.width, height: cfg.height, fps };
+    log!("using {}; output {}x{} @ {} fps", monitor::describe(&mon), info.width, info.height, fps);
+
+    std::fs::create_dir_all(paths::data_dir())
+        .and_then(|()| stream_info::write_atomic(&paths::stream_file(), info))
+        .map_err(|e| format!("cannot write {}: {e}", paths::stream_file().display()))?;
+    let backend = Backend::start(cfg, info)?;
+    Ok((mon, info, fps, backend))
+}
+
+/// Sleeps up to `d`; `false` if a stop was requested meanwhile.
+fn sleep_unless_stopped(stop: &AtomicBool, d: Duration) -> bool {
+    let end = Instant::now() + d;
+    while Instant::now() < end {
+        if stop.load(Ordering::Acquire) {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    !stop.load(Ordering::Acquire)
 }
 
 /// One pass while capturing: hands readers that just joined the last converted frame, then waits
@@ -188,7 +224,7 @@ fn stream(
 
     // Sleep until Windows has a new desktop frame; a static screen costs nothing. The timeout
     // keeps the heartbeat and viewer check running.
-    if !c.wait_frame(IDLE_SLEEP.as_millis() as u32) {
+    if !c.wait_frame(IDLE_SLEEP.as_millis() as u32)? {
         return Ok(());
     }
     // Never exceed the configured rate, even where MinUpdateInterval is unsupported.

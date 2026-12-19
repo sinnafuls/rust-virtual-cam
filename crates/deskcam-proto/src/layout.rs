@@ -4,7 +4,7 @@
 //! (session 0, where global object creation needs no extra privilege); the app opens it for writing.
 //! Windows 10 also has a `Local\` section created by the app and read by the DirectShow filters
 //! loaded inside consumers in the same desktop session. One capture feeds all active sections.
-//! Every header field may be written by any Authenticated User, so readers bound-check
+//! Every header field may be written by any interactive user, so readers bound-check
 //! everything and never trust sizes from the header.
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering, fence};
@@ -82,7 +82,12 @@ impl FrameRing {
     /// `base` must be 8-byte aligned and valid for `section_size(width, height)` bytes for
     /// the lifetime of the ring; writes require `writable`.
     pub unsafe fn from_raw(base: *mut u8, width: u32, height: u32, writable: bool) -> Self {
-        Self { base, width, height, writable }
+        Self {
+            base,
+            width,
+            height,
+            writable,
+        }
     }
 
     pub fn width(&self) -> u32 {
@@ -110,21 +115,27 @@ impl FrameRing {
     }
 
     fn slot_ptr(&self, slot: usize) -> *mut u8 {
-        unsafe { self.base.add(HEADER_SIZE + slot * frame_size(self.width, self.height)) }
+        unsafe {
+            self.base
+                .add(HEADER_SIZE + slot * frame_size(self.width, self.height))
+        }
     }
 
     /// Initializes a freshly created (zeroed) section. Creator only.
     pub fn init_header(&self) {
         self.u32_at(OFF_WIDTH).store(self.width, Ordering::Relaxed);
-        self.u32_at(OFF_HEIGHT).store(self.height, Ordering::Relaxed);
+        self.u32_at(OFF_HEIGHT)
+            .store(self.height, Ordering::Relaxed);
         self.u32_at(OFF_LATEST).store(NO_SLOT, Ordering::Relaxed);
         self.u64_at(OFF_WRITER_HB).store(0, Ordering::Relaxed);
         self.u64_at(OFF_READER_HB).store(0, Ordering::Relaxed);
         for slot in 0..SLOT_COUNT {
             self.seq(slot).store(0, Ordering::Relaxed);
         }
-        self.u32_at(OFF_VERSION).store(SECTION_VERSION, Ordering::Relaxed);
-        self.u32_at(OFF_MAGIC).store(SECTION_MAGIC, Ordering::Release);
+        self.u32_at(OFF_VERSION)
+            .store(SECTION_VERSION, Ordering::Relaxed);
+        self.u32_at(OFF_MAGIC)
+            .store(SECTION_MAGIC, Ordering::Release);
     }
 
     pub fn header_valid(&self) -> bool {
@@ -154,10 +165,23 @@ impl FrameRing {
         now_ms.saturating_sub(self.u64_at(OFF_WRITER_HB).load(Ordering::Acquire)) < WRITER_ALIVE_MS
     }
 
-    /// Drops the published frame so no later reader can see stale desktop content.
+    /// Drops the published frame and zeroes every slot so no later reader can see stale desktop
+    /// content. Writer only, same thread as [`publish`](Self::publish). Each slot is zeroed
+    /// inside the seqlock write window so a reader mid-copy retries.
     pub fn invalidate(&self) {
-        if self.writable {
-            self.u32_at(OFF_LATEST).store(NO_SLOT, Ordering::Release);
+        if !self.writable {
+            return;
+        }
+        self.u32_at(OFF_LATEST).store(NO_SLOT, Ordering::Release);
+        for slot in 0..SLOT_COUNT {
+            let seq = self.seq(slot);
+            let s = seq.load(Ordering::Relaxed) & !1;
+            seq.store(s + 1, Ordering::Relaxed);
+            fence(Ordering::Release);
+            unsafe {
+                std::ptr::write_bytes(self.slot_ptr(slot), 0, frame_size(self.width, self.height))
+            };
+            seq.store(s + 2, Ordering::Release);
         }
     }
 
@@ -165,7 +189,11 @@ impl FrameRing {
     pub fn publish(&self, fill: impl FnOnce(&mut [u8])) {
         debug_assert!(self.writable);
         let latest = self.u32_at(OFF_LATEST).load(Ordering::Acquire);
-        let slot = if (latest as usize) < SLOT_COUNT { (latest as usize + 1) % SLOT_COUNT } else { 0 };
+        let slot = if (latest as usize) < SLOT_COUNT {
+            (latest as usize + 1) % SLOT_COUNT
+        } else {
+            0
+        };
         let seq = self.seq(slot);
         let s = seq.load(Ordering::Relaxed) & !1;
         seq.store(s + 1, Ordering::Relaxed);
@@ -175,7 +203,8 @@ impl FrameRing {
         };
         fill(bytes);
         seq.store(s + 2, Ordering::Release);
-        self.u32_at(OFF_LATEST).store(slot as u32, Ordering::Release);
+        self.u32_at(OFF_LATEST)
+            .store(slot as u32, Ordering::Release);
     }
 
     /// Reader: hands the latest published frame to `copy`; `copy` may run up to 3 times when
@@ -249,6 +278,12 @@ mod tests {
         assert_eq!(seen, 7);
         r.invalidate();
         assert_eq!(r.read_latest(10_100, |_| {}), ReadOutcome::NoFrame);
+        let raw = unsafe {
+            std::slice::from_raw_parts(r.base.add(HEADER_SIZE), SLOT_COUNT * frame_size(64, 32))
+        };
+        assert!(raw.iter().all(|&b| b == 0), "slots must be zeroed");
+        r.publish(|b| b.fill(9));
+        assert_eq!(r.read_latest(10_100, |_| {}), ReadOutcome::Frame);
     }
 
     #[test]
@@ -256,7 +291,8 @@ mod tests {
         let mut buf = alloc(16, 16);
         let r = ring(&mut buf, 16, 16);
         r.init_header();
-        let slot_of = |p: *const u8| (p as usize - r.base as usize - HEADER_SIZE) / frame_size(16, 16);
+        let slot_of =
+            |p: *const u8| (p as usize - r.base as usize - HEADER_SIZE) / frame_size(16, 16);
         for i in 0..10u8 {
             let before = r.latest_slot();
             let mut written = usize::MAX;

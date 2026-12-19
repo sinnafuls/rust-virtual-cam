@@ -19,7 +19,9 @@ $Data = "$env:ProgramData\DeskCam"
 $OsBuild = [int](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').CurrentBuildNumber
 
 if ($OsBuild -lt 18362) { throw "DeskCam needs Windows 10 version 1903 (build 18362) or newer; this is build $OsBuild." }
-if (-not [Environment]::Is64BitOperatingSystem) { throw "DeskCam needs 64-bit Windows." }
+# x64 only: the native Frame Server on ARM64 Windows can't load the x64 DLLs.
+$Arch = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture
+if ($Arch -ne 'X64') { throw "DeskCam needs 64-bit x64 Windows; this is $Arch." }
 if ($Backend -eq 'mf' -and $OsBuild -lt 22000) { throw "-Backend mf needs Windows 11; this is build $OsBuild." }
 $UseDShow = $Backend -eq 'dshow' -or ($Backend -eq 'auto' -and $OsBuild -lt 22000)
 $UseSource = -not $UseDShow -or $OsBuild -lt 22000
@@ -44,7 +46,13 @@ if ($UseDShow -and -not $Has32) {
 $Name = 'DeskCam'
 if (Test-Path "$Data\config.ini") {
     $line = Select-String -Path "$Data\config.ini" -Pattern '^\s*name\s*=\s*(.+?)\s*$' | Select-Object -First 1
-    if ($line) { $Name = $line.Matches[0].Groups[1].Value }
+    if ($line) {
+        # Goes into elevated regsvr32 arguments: same 1-64 length rule as the app; no quotes, control
+        # characters or trailing backslash (it would escape the closing quote).
+        $candidate = $line.Matches[0].Groups[1].Value
+        if ($candidate -match '^[^"\x00-\x1F\x7F]{1,64}$' -and -not $candidate.EndsWith('\')) { $Name = $candidate }
+        else { Write-Warning "Ignoring invalid camera name in config.ini (1-64 characters, no quotes or control characters, no trailing backslash); using 'DeskCam'." }
+    }
 }
 
 function Invoke-Regsvr([string]$Exe, [string[]]$Arguments) {

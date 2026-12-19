@@ -10,7 +10,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 
 use deskcam_proto::{DSHOW_CLSID, StreamInfo};
-use windows::Win32::Foundation::{E_NOTIMPL, E_POINTER};
+use windows::Win32::Foundation::{E_FAIL, E_NOTIMPL, E_POINTER};
 use windows::Win32::Media::DirectShow::{
     AM_FILTER_MISC_FLAGS_IS_SOURCE, FILTER_INFO, FILTER_STATE, IAMFilterMiscFlags, IAMFilterMiscFlags_Impl,
     IBaseFilter, IBaseFilter_Impl, IEnumPins, IFilterGraph, IMediaFilter_Impl, IMemAllocator, IMemInputPin, IPin,
@@ -129,7 +129,15 @@ impl Core {
         {
             unsafe { conn.allocator.Commit()? };
             if st.thread.is_none() {
-                st.thread = Some(stream::spawn(core.clone()));
+                match stream::spawn(core.clone()) {
+                    Ok(t) => st.thread = Some(t),
+                    Err(e) => {
+                        // Stay Stopped with the allocator decommitted, as before the call.
+                        let _ = unsafe { conn.allocator.Decommit() };
+                        crate::trace(&format!("spawn delivery thread failed: {e}"));
+                        return Err(E_FAIL.into());
+                    }
+                }
             }
         }
         st.filter_state = State_Paused;

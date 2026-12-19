@@ -33,7 +33,7 @@ pub(crate) fn on_delivery_thread() -> bool {
     ON_DELIVERY_THREAD.with(|f| f.get())
 }
 
-pub(crate) fn spawn(core: Arc<Core>) -> JoinHandle<()> {
+pub(crate) fn spawn(core: Arc<Core>) -> std::io::Result<JoinHandle<()>> {
     let guard = ObjGuard::new();
     std::thread::Builder::new()
         .name("deskcam-dshow".into())
@@ -42,7 +42,6 @@ pub(crate) fn spawn(core: Arc<Core>) -> JoinHandle<()> {
             ON_DELIVERY_THREAD.with(|f| f.set(true));
             run(&core);
         })
-        .expect("spawn delivery thread")
 }
 
 /// Everything one delivery needs, copied out of the state so no lock is held while the

@@ -82,6 +82,8 @@ fn time_variant() -> PROPVARIANT {
     PROPVARIANT::from(unsafe { MFGetSystemTime() })
 }
 
+// COM vtable signature: raw pointers are fixed by the windows crate trait.
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
 impl IMFMediaEventGenerator_Impl for MediaSource_Impl {
     fn GetEvent(&self, flags: MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS) -> windows_core::Result<IMFMediaEvent> {
         let queue = self.queue()?;
@@ -104,6 +106,8 @@ impl IMFMediaEventGenerator_Impl for MediaSource_Impl {
     }
 }
 
+// COM vtable signature: raw pointers are fixed by the windows crate trait.
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
 impl IMFMediaSource_Impl for MediaSource_Impl {
     fn GetCharacteristics(&self) -> windows_core::Result<u32> {
         Ok(MFMEDIASOURCE_IS_LIVE.0 as u32)
@@ -216,6 +220,8 @@ impl IMFGetService_Impl for MediaSource_Impl {
     }
 }
 
+// COM vtable signature: raw pointers are fixed by the windows crate trait.
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
 impl IMFSampleAllocatorControl_Impl for MediaSource_Impl {
     fn SetDefaultAllocator(&self, stream_id: u32, allocator: Ref<IUnknown>) -> windows_core::Result<()> {
         if stream_id != 0 {

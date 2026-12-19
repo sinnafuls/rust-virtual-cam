@@ -40,6 +40,8 @@ impl Activator {
     }
 }
 
+// COM vtable signature: raw pointers are fixed by the windows crate trait.
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
 impl IMFActivate_Impl for Activator_Impl {
     fn ActivateObject(&self, riid: *const GUID, ppv: *mut *mut c_void) -> windows_core::Result<()> {
         let source = {

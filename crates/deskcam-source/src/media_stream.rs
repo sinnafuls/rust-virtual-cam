@@ -232,11 +232,11 @@ impl MediaStream {
         }
         let queue = st.queue.clone().ok_or(windows_core::Error::from(MF_E_SHUTDOWN))?;
         st.pending.clear();
-        if let Some(allocator) = &st.allocator {
-            if st.allocator_ready {
-                unsafe {
-                    let _ = allocator.UninitializeSampleAllocator();
-                }
+        if let Some(allocator) = &st.allocator
+            && st.allocator_ready
+        {
+            unsafe {
+                let _ = allocator.UninitializeSampleAllocator();
             }
         }
         st.allocator_ready = false;
@@ -254,10 +254,10 @@ impl MediaStream {
             (st.queue.take(), st.allocator.take(), st.source.take(), st.section.take())
         };
         self.shared.cv.notify_all();
-        if let Some(handle) = lock(&self.thread).take() {
-            if handle.thread().id() != std::thread::current().id() {
-                let _ = handle.join();
-            }
+        if let Some(handle) = lock(&self.thread).take()
+            && handle.thread().id() != std::thread::current().id()
+        {
+            let _ = handle.join();
         }
         if let Some(queue) = queue {
             unsafe {
@@ -441,7 +441,7 @@ fn write_frame(st: &StreamState, dst: *mut u8, pitch: isize) {
             }
             Format::Rgb32 => {
                 for r in 0..h {
-                    for px in row(r, w * 4).chunks_exact_mut(4) {
+                    for px in row(r, w * 4).as_chunks_mut::<4>().0 {
                         px.copy_from_slice(&[0, 0, 0, 255]);
                     }
                 }
@@ -450,6 +450,8 @@ fn write_frame(st: &StreamState, dst: *mut u8, pitch: isize) {
     }
 }
 
+// COM vtable signature: raw pointers are fixed by the windows crate trait.
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
 impl IMFMediaEventGenerator_Impl for MediaStream_Impl {
     fn GetEvent(&self, flags: MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS) -> windows_core::Result<IMFMediaEvent> {
         let queue = self.queue()?;

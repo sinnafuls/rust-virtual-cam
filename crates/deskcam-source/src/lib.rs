@@ -141,7 +141,7 @@ fn register_class() -> windows_core::Result<()> {
     let path = module_path();
     let subkey = HSTRING::from(format!("{}\\InprocServer32", clsid_key()));
     let mut key = HKEY::default();
-    let result = unsafe {
+    unsafe {
         RegCreateKeyExW(
             HKEY_LOCAL_MACHINE,
             &subkey,
@@ -160,8 +160,7 @@ fn register_class() -> windows_core::Result<()> {
             let _ = RegCloseKey(key);
             r
         })
-    };
-    result
+    }
 }
 
 /// Whether the class key exists; unreadable counts as existing so rollback never deletes it.

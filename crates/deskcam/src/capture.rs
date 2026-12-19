@@ -361,9 +361,10 @@ impl Capture {
         })
     }
 
-    /// Blocks until Windows delivers a new desktop frame or `timeout_ms` passes.
-    pub fn wait_frame(&mut self, timeout_ms: u32) -> bool {
-        match &mut self.grab {
+    /// Blocks until Windows delivers a new desktop frame or `timeout_ms` passes; an error when the
+    /// GPU device was removed, so the caller recreates the capture.
+    pub fn wait_frame(&mut self, timeout_ms: u32) -> windows_core::Result<bool> {
+        let got = match &mut self.grab {
             Grab::Wgc(w) => unsafe { WaitForSingleObject(w.frame_event.0, timeout_ms) == WAIT_OBJECT_0 },
             Grab::Dup(d) => {
                 match d.dup.acquire(&self.device, &self.context, timeout_ms) {
@@ -372,7 +373,11 @@ impl Capture {
                 }
                 d.fresh || d.error.is_some()
             }
+        };
+        if !got {
+            unsafe { self.device.GetDeviceRemovedReason()? };
         }
+        Ok(got)
     }
 
     fn pass(&self, rtv: &ID3D11RenderTargetView, ps: &ID3D11PixelShader, clear: Option<[f32; 4]>, vp: [f32; 4]) {
@@ -407,7 +412,11 @@ impl Capture {
         while let Ok(frame) = w.pool.TryGetNextFrame() {
             latest = Some(frame);
         }
-        let Some(frame) = latest else { return Ok(None) };
+        let Some(frame) = latest else {
+            // No frame is normal on a static screen; a removed device is not.
+            unsafe { device.GetDeviceRemovedReason()? };
+            return Ok(None);
+        };
 
         let content = frame.ContentSize()?;
         let (cw, ch) = (content.Width.max(1) as u32, content.Height.max(1) as u32);

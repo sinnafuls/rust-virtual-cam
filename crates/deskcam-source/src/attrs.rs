@@ -13,7 +13,8 @@ pub fn new_store() -> Result<IMFAttributes> {
 /// method to `self.attrs: IMFAttributes`.
 macro_rules! forward_attributes {
     ($impl_ty:ty, $field:ident) => {
-        #[allow(non_snake_case)]
+        // COM vtable signature: raw pointers are fixed by the windows crate trait.
+        #[allow(non_snake_case, clippy::not_unsafe_ptr_arg_deref)]
         impl windows::Win32::Media::MediaFoundation::IMFAttributes_Impl for $impl_ty {
             fn GetItem(
                 &self,
