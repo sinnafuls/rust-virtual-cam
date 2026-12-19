@@ -1,20 +1,18 @@
-## Windows 10 camera compatibility
+## Security and reliability fixes
 
-Windows 10 now exposes a driverless software camera through Windows Camera Frame Server alongside
-the existing DirectShow filters. AMD Privacy View and other Media Foundation/WinRT apps can use
-DeskCam without a custom kernel driver, paid certificate, Test Mode or Secure Boot changes.
-Desktop Duplication capture avoids the yellow capture border on Windows 10.
-
-**The Windows 11 native virtual-camera path and default capture method are unchanged.**
-Upgrade existing Windows 10 installations with this installer, then fully quit and reopen camera apps.
-
-## Also included
-
-- Late or rejoining camera consumers receive the cached desktop frame without waiting for another
-  desktop update.
-- Bundled 64-bit and 32-bit diagnostics, with a **DeskCam Diagnostics** Start-menu shortcut and guided
-  bug reporting.
-- Updated Windows 10 install/uninstall handling and diagnostics for the software camera.
+- Other users' processes can no longer read the shared desktop frames, and old frames are wiped
+  when the camera stops instead of staying in memory.
+- The installer now checks that the camera was registered. If registration fails it rolls back,
+  says so and exits with code 1, instead of finishing with no camera.
+- The installer and `install.ps1` refuse ARM64 Windows, where the x64 camera can't load.
+- `install.ps1` ignores a camera name in `config.ini` that could break the elevated `regsvr32`
+  command line, and uses "DeskCam" instead.
+- DeskCam retries startup when it starts at sign-in before the display or GPU is ready, picks the
+  monitor again after capture fails, and restarts capture after a GPU driver reset instead of
+  showing a frozen image.
+- The tray tooltip goes back to idle after an error once no app is using the camera.
+- On Windows 10, a camera app no longer crashes if the DeskCam filter can't start its delivery thread;
+  the app gets an error instead.
 
 ## Install
 

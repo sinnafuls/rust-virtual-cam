@@ -239,7 +239,7 @@ powershell -ExecutionPolicy Bypass -File scripts\install.ps1     # scripts\unins
 Or build the installer with [Inno Setup 6](https://jrsoftware.org/isinfo.php):
 
 ```powershell
-ISCC.exe /DAppVersion=0.1.2 installer\deskcam.iss   # writes target\installer\DeskCam-Setup-0.1.2.exe
+ISCC.exe /DAppVersion=0.1.3 installer\deskcam.iss   # writes target\installer\DeskCam-Setup-0.1.3.exe
 ```
 
 To build the portable `DeskCam-Diagnostics.zip` (the 64-bit tool and its `x86` helper) on its own:
