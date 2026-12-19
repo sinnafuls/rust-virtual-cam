@@ -89,7 +89,7 @@ Name: "{autoprograms}\DeskCam Diagnostics"; Filename: "{app}\deskcam-diagnostics
 ; Autostart goes into the signed-in user's own registry, not the elevated account's.
 Filename: "{sys}\reg.exe"; Parameters: "add ""HKCU\{#RunKey}"" /v DeskCam /t REG_SZ /d ""\""{app}\deskcam.exe\"""" /f"; Tasks: autostart; Flags: runhidden runasoriginaluser
 Filename: "{sys}\reg.exe"; Parameters: "delete ""HKCU\{#RunKey}"" /v DeskCam /f"; Tasks: not autostart; Flags: runhidden runasoriginaluser
-Filename: "{app}\deskcam.exe"; Description: "Start DeskCam now"; Flags: postinstall nowait runasoriginaluser skipifsilent; Check: not RegistrationFailed
+Filename: "{app}\deskcam.exe"; Description: "Start DeskCam now"; Flags: postinstall nowait runasoriginaluser skipifsilent; Check: CameraRegistered
 
 [UninstallRun]
 Filename: "{app}\deskcam.exe"; Parameters: "stop"; Flags: runhidden; RunOnceId: "StopApp"
@@ -109,6 +109,12 @@ Type: files; Name: "{app}\x86\*.old-*"
 [Code]
 var
   RegistrationFailed: Boolean;
+
+{ Check: for the "Start DeskCam now" entry; [Run] Check: needs a function, not a variable. }
+function CameraRegistered: Boolean;
+begin
+  Result := not RegistrationFailed;
+end;
 
 function IsWin11: Boolean;
 var
