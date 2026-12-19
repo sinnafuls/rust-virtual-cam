@@ -22,7 +22,8 @@ use crate::layout::{FrameRing, Namespace, section_name, section_size};
 ///   writes the reader heartbeat).
 /// - IU (interactive logon): read/write for deskcam.exe (frames, writer heartbeat) and
 ///   deskcam-diagnostics (read). Replaces Authenticated Users, which also covered service and
-///   network logons. Not per-user: any interactively signed-in user can still open it.
+///   network logons. Not per-user: any interactively signed-in user can still open it, and
+///   deskcam.exe in a second session writes to the same section (one writer per machine is assumed).
 /// - No Everyone, AppContainer or LPAC ACE: no sandboxed process reads the Global section (the
 ///   DirectShow filters in consumers use the `Local\` section, [`SECTION_SDDL_LOCAL`]).
 pub const SECTION_SDDL: &str = "D:P(A;;GA;;;SY)(A;;GA;;;LS)(A;;GRGW;;;IU)";
@@ -122,7 +123,7 @@ impl Section {
     }
 
     /// Media source side: create the global section with [`SECTION_SDDL`], or open it when
-    /// creation is not permitted (unprivileged consumer process) or it already exists.
+    /// creation is not permitted or it already exists.
     pub fn create_or_open_global(width: u32, height: u32) -> Option<Section> {
         Self::create_named(
             &section_name(Namespace::Global, width, height),

@@ -228,6 +228,11 @@ impl FrameRing {
             copy(unsafe { std::slice::from_raw_parts(self.slot_ptr(slot), len) });
             fence(Ordering::Acquire);
             if seq.load(Ordering::Relaxed) == s1 || attempt == 2 {
+                // invalidate() clears OFF_LATEST before zeroing the slots; a reader that picked
+                // the slot just before that would otherwise accept an all-zero (green) frame.
+                if self.u32_at(OFF_LATEST).load(Ordering::Acquire) == NO_SLOT {
+                    return ReadOutcome::NoFrame;
+                }
                 return ReadOutcome::Frame;
             }
         }

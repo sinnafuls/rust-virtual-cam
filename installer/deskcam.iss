@@ -89,7 +89,7 @@ Name: "{autoprograms}\DeskCam Diagnostics"; Filename: "{app}\deskcam-diagnostics
 ; Autostart goes into the signed-in user's own registry, not the elevated account's.
 Filename: "{sys}\reg.exe"; Parameters: "add ""HKCU\{#RunKey}"" /v DeskCam /t REG_SZ /d ""\""{app}\deskcam.exe\"""" /f"; Tasks: autostart; Flags: runhidden runasoriginaluser
 Filename: "{sys}\reg.exe"; Parameters: "delete ""HKCU\{#RunKey}"" /v DeskCam /f"; Tasks: not autostart; Flags: runhidden runasoriginaluser
-Filename: "{app}\deskcam.exe"; Description: "Start DeskCam now"; Flags: postinstall nowait runasoriginaluser skipifsilent
+Filename: "{app}\deskcam.exe"; Description: "Start DeskCam now"; Flags: postinstall nowait runasoriginaluser skipifsilent; Check: not RegistrationFailed
 
 [UninstallRun]
 Filename: "{app}\deskcam.exe"; Parameters: "stop"; Flags: runhidden; RunOnceId: "StopApp"
@@ -107,6 +107,9 @@ Type: files; Name: "{app}\*.old-*"
 Type: files; Name: "{app}\x86\*.old-*"
 
 [Code]
+var
+  RegistrationFailed: Boolean;
+
 function IsWin11: Boolean;
 var
   Version: TWindowsVersion;
@@ -126,7 +129,12 @@ function IsValidCameraName(const Name: String): Boolean;
 var
   I: Integer;
 begin
-  Result := (Length(Name) >= 1) and (Length(Name) <= 64) and (Name[Length(Name)] <> '\');
+  if (Length(Name) < 1) or (Length(Name) > 64) then
+  begin
+    Result := False;
+    Exit;
+  end;
+  Result := Name[Length(Name)] <> '\';
   for I := 1 to Length(Name) do
     if (Name[I] = '"') or (Ord(Name[I]) < 32) or (Ord(Name[I]) = 127) then Result := False;
 end;
@@ -262,19 +270,33 @@ begin
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
+var
+  ResultCode: Integer;
 begin
   if CurStep = ssPostInstall then
   begin
     ResetBackendOverride;
+    WizardForm.StatusLabel.Caption := 'Registering the camera...';
     if not RegisterCamera then
     begin
+      RegistrationFailed := True;
       UnregisterCamera;
+      { The autostart entry was already written by [Run]; drop it for the user it was written for. }
+      ExecAsOriginalUser(ExpandConstant('{sys}\reg.exe'), 'delete "HKCU\{#RunKey}" /v DeskCam /f', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
       SuppressibleMsgBox('DeskCam could not be set up (folder permissions or camera registration failed). ' +
         'Details are in the Setup log: ' + ExpandConstant('{log}'), mbCriticalError, MB_OK, IDOK);
-      { Fails the installation (non-zero exit code when silent). }
-      RaiseException('DeskCam camera registration failed.');
     end;
   end;
+end;
+
+{ An exception in ssPostInstall would not fail setup, so a failed registration is reported through
+  the exit code instead (non-zero for silent installs and scripts). }
+function GetCustomSetupExitCode: Integer;
+begin
+  if RegistrationFailed then
+    Result := 1
+  else
+    Result := 0;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
